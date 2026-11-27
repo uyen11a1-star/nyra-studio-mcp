@@ -84,7 +84,7 @@ git push -u origin main
 
 - Never commit `.env`, API keys, or access tokens.
 - Use Render environment variables for secrets.
-- Add authentication/rate limiting before exposing a public endpoint to untrusted users.
+- Set `MCP_AUTH_TOKEN`: `/mcp` then requires `Authorization: Bearer <token>`. If unset, the endpoint is open (local dev only). Rate limiting is still TODO.
 - The initial job store is in memory and resets on restart. Use a database for durable jobs.
 - Configure CORS/auth only if your chosen MCP host requires it; do not expose provider credentials to the client.
 

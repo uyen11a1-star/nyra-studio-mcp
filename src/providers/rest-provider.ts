@@ -1,9 +1,16 @@
 import { config } from '../config.js';
+import type { JobStatus } from '../types.js';
 
 export interface ProviderCreateResult {
   providerJobId: string;
-  status: 'queued' | 'processing' | 'completed' | 'failed';
+  status: JobStatus;
   resultUrl?: string;
+  error?: string;
+  raw: unknown;
+}
+
+export interface ImageResult {
+  urls: string[];
   raw: unknown;
 }
 
@@ -30,6 +37,30 @@ async function requestJson(url: string, apiKey: string, body?: unknown): Promise
   return data;
 }
 
+// Maps the many status words providers use onto our four states.
+// Adapt this to the real provider's documented values.
+function mapStatus(value: unknown, fallback: JobStatus): JobStatus {
+  const text = String(value ?? '').toLowerCase();
+  if (['completed', 'complete', 'succeeded', 'success', 'done'].includes(text)) return 'completed';
+  if (['failed', 'failure', 'error', 'cancelled', 'canceled'].includes(text)) return 'failed';
+  if (['queued', 'pending', 'waiting', 'submitted'].includes(text)) return 'queued';
+  if (['processing', 'running', 'in_progress', 'generating'].includes(text)) return 'processing';
+  return fallback;
+}
+
+function extractError(data: any): string | undefined {
+  const err = data?.error ?? data?.error_message ?? data?.failure_reason ?? data?.message;
+  if (!err) return undefined;
+  if (typeof err === 'string') return err;
+  if (typeof err?.message === 'string') return err.message;
+  return JSON.stringify(err).slice(0, 500);
+}
+
+function extractUrl(data: any): string | undefined {
+  const url = data?.url ?? data?.video_url ?? data?.output?.url ?? data?.result?.url;
+  return typeof url === 'string' ? url : undefined;
+}
+
 /**
  * Generic adapter template only. Real providers use different request/response schemas.
  * Verify the provider's official API docs and adapt field mapping before production use.
@@ -46,14 +77,14 @@ export async function createVideo(prompt: string, options: Record<string, unknow
   if (!providerJobId) {
     throw new Error('Provider response did not contain id, job_id, or task_id. Adapt the response mapping.');
   }
-  const statusText = String(data.status ?? 'queued').toLowerCase();
-  const status = statusText === 'completed' || statusText === 'succeeded'
-    ? 'completed'
-    : statusText === 'processing' || statusText === 'running'
-      ? 'processing'
-      : 'queued';
-  const resultUrl = data.url ?? data.video_url ?? data.output?.url;
-  return { providerJobId, status, resultUrl: typeof resultUrl === 'string' ? resultUrl : undefined, raw: data };
+  const status = mapStatus(data.status, 'queued');
+  return {
+    providerJobId,
+    status,
+    resultUrl: extractUrl(data),
+    error: status === 'failed' ? extractError(data) : undefined,
+    raw: data,
+  };
 }
 
 export async function getVideoStatus(providerJobId: string): Promise<ProviderCreateResult> {
@@ -61,29 +92,35 @@ export async function getVideoStatus(providerJobId: string): Promise<ProviderCre
   if (!baseUrl || !apiKey) throw new Error('Video provider is not configured.');
   const path = statusPath.replace('{id}', encodeURIComponent(providerJobId));
   const data = await requestJson(joinUrl(baseUrl, path), apiKey);
-  const statusText = String(data.status ?? 'processing').toLowerCase();
-  const status = statusText === 'completed' || statusText === 'succeeded'
-    ? 'completed'
-    : statusText === 'failed' || statusText === 'error'
-      ? 'failed'
-      : statusText === 'queued' || statusText === 'pending'
-        ? 'queued'
-        : 'processing';
-  const resultUrl = data.url ?? data.video_url ?? data.output?.url;
+  const status = mapStatus(data.status, 'processing');
   return {
     providerJobId,
     status,
-    resultUrl: typeof resultUrl === 'string' ? resultUrl : undefined,
+    resultUrl: extractUrl(data),
+    error: status === 'failed' ? extractError(data) : undefined,
     raw: data,
   };
 }
 
-export async function createImage(prompt: string, options: Record<string, unknown>): Promise<unknown> {
+export async function createImage(prompt: string, options: Record<string, unknown>): Promise<ImageResult> {
   const { baseUrl, apiKey, createPath } = config.image;
   if (!baseUrl || !apiKey) {
     throw new Error(
       'Image provider is not configured. Set IMAGE_API_BASE_URL and IMAGE_API_KEY, then adapt the image request mapping to the provider official API.',
     );
   }
-  return requestJson(joinUrl(baseUrl, createPath), apiKey, { prompt, ...options });
+  const data = await requestJson(joinUrl(baseUrl, createPath), apiKey, { prompt, ...options });
+
+  // Normalize the common response shapes into a flat list of URLs.
+  // Adapt to the provider's official response format.
+  const candidates: unknown[] = [
+    data?.url,
+    data?.image_url,
+    data?.output?.url,
+    ...(Array.isArray(data?.data) ? data.data.map((d: any) => d?.url) : []),
+    ...(Array.isArray(data?.images) ? data.images.map((d: any) => (typeof d === 'string' ? d : d?.url)) : []),
+    ...(Array.isArray(data?.output) ? data.output.map((d: any) => (typeof d === 'string' ? d : d?.url)) : []),
+  ];
+  const urls = candidates.filter((u): u is string => typeof u === 'string' && u.length > 0);
+  return { urls: [...new Set(urls)], raw: data };
 }

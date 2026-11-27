@@ -15,19 +15,21 @@ export function registerMediaTools(server: McpServer): void {
       reference_image_url: z.string().url().optional(),
     },
     async ({ prompt, duration_seconds, aspect_ratio, style, reference_image_url }) => {
+      const job = createJob({ kind: 'video', status: 'processing', prompt });
       try {
-        const job = createJob({ kind: 'video', status: 'processing', prompt });
         const result = await createVideo(prompt, { duration_seconds, aspect_ratio, style, reference_image_url });
         const updated = updateJob(job.id, {
           providerJobId: result.providerJobId,
           status: result.status,
           resultUrl: result.resultUrl,
-          message: 'Submitted to configured provider.',
+          message: result.error ?? 'Submitted to configured provider.',
         });
         return { content: [{ type: 'text', text: JSON.stringify(updated, null, 2) }] };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return { isError: true, content: [{ type: 'text', text: message }] };
+        // Don't leave the job stuck in "processing" forever.
+        updateJob(job.id, { status: 'failed', message });
+        return { isError: true, content: [{ type: 'text', text: `Job ${job.id} failed: ${message}` }] };
       }
     },
   );
@@ -42,7 +44,11 @@ export function registerMediaTools(server: McpServer): void {
       if (!job.providerJobId) return { content: [{ type: 'text', text: JSON.stringify(job, null, 2) }] };
       try {
         const result = await getVideoStatus(job.providerJobId);
-        const updated = updateJob(job_id, { status: result.status, resultUrl: result.resultUrl });
+        const updated = updateJob(job_id, {
+          status: result.status,
+          resultUrl: result.resultUrl,
+          ...(result.error ? { message: result.error } : {}),
+        });
         return { content: [{ type: 'text', text: JSON.stringify(updated, null, 2) }] };
       } catch (error) {
         return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] };

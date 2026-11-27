@@ -1,8 +1,7 @@
 import express from 'express';
-import { randomUUID } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { config } from './config.js';
 import { registerStoryTools } from './tools/story.js';
 import { registerMediaTools } from './tools/media.js';
@@ -32,10 +31,29 @@ app.get('/', (_req, res) => {
 
 app.get('/health', (_req, res) => res.status(200).json({ status: 'ok' }));
 
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
+}
+
+// Bearer-token auth for the MCP endpoint (skipped only when MCP_AUTH_TOKEN is unset).
+function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  if (!config.authToken) return next();
+  const header = req.get('authorization') ?? '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (token && safeEqual(token, config.authToken)) return next();
+  res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'Unauthorized' });
+}
+
+if (!config.authToken) {
+  console.warn('WARNING: MCP_AUTH_TOKEN is not set. /mcp is open to anyone. Set it before deploying.');
+}
+
 // Stateless HTTP transport: each request gets an isolated MCP server/transport.
 // This keeps the initial deployment simple. Job persistence should be moved to a database
 // before relying on jobs across restarts or multiple instances.
-app.post('/mcp', async (req, res) => {
+app.post('/mcp', requireAuth, async (req, res) => {
   const server = createMcpServer();
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
