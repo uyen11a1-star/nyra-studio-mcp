@@ -8,8 +8,13 @@ function optional(value: string | undefined): string | undefined {
 export const config = {
   port: Number(process.env.PORT ?? 3000),
   host: process.env.HOST ?? '0.0.0.0',
-  // Bearer token required on /mcp. If unset the endpoint is OPEN (fine for local dev only).
   authToken: optional(process.env.MCP_AUTH_TOKEN),
+  google: {
+    clientId: optional(process.env.GOOGLE_CLIENT_ID),
+    clientSecret: optional(process.env.GOOGLE_CLIENT_SECRET),
+    redirectUri: optional(process.env.GOOGLE_REDIRECT_URI),
+    tokenStorePath: process.env.GOOGLE_TOKEN_STORE_PATH ?? './data/google-tokens.json',
+  },
   video: {
     baseUrl: optional(process.env.VIDEO_API_BASE_URL),
     apiKey: optional(process.env.VIDEO_API_KEY),

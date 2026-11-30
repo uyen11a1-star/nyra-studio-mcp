@@ -1,8 +1,8 @@
 {
   "name": "nyra-studio-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
-  "description": "Remote MCP server scaffold for AI-assisted cartoon storytelling and video production.",
+  "description": "Remote MCP server for cartoon production and YouTube channel management.",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
